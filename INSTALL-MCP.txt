@@ -1,0 +1,8 @@
+Install UACF MCP for whole agent, all bots/sessions/projects, and future ones.
+- Hermes: per profile config.yaml, each bot separate + watcher for future profiles
+- Claude Code: user ~/.claude.json all sessions
+- Codex: ~/.codex/config.toml all
+- Cursor: ~/.cursor/mcp.json all
+- Antigravity: ~/.gemini/config/mcp_config.json all
+Server: broker/mcp_server.py, broker http://127.0.0.1:8765, own token per bot, never CDP fallback, reuse existing tab, one group per agent family.
+Verify tools list + one uacf_open call.
