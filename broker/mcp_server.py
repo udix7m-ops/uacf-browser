@@ -34,3 +34,15 @@ for line in sys.stdin:
         if mid is not None: print(json.dumps({"jsonrpc":"2.0","id":mid,"result":result}),flush=True)
     except Exception as e:
         print(json.dumps({"jsonrpc":"2.0","id":m.get("id") if 'm' in locals() else None,"error":{"code":-32000,"message":str(e)}}),flush=True)
+# UACF self-start: broker+watcher hidden, no PowerShell windows
+import subprocess, socket
+def _up():
+    try:
+        s=socket.create_connection(("127.0.0.1",8765),0.5); s.close(); return True
+    except: return False
+def ensure_broker():
+    if _up(): return
+    root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    pyw=sys.executable.replace("python.exe","pythonw.exe")
+    subprocess.Popen([pyw,os.path.join(root,"broker","rest_adapter.py")],cwd=root,creationflags=0x08000000 if os.name=="nt" else 0,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+ensure_broker()
