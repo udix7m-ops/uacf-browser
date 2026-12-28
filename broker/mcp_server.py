@@ -44,5 +44,5 @@ def ensure_broker():
     if _up(): return
     root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     pyw=sys.executable.replace("python.exe","pythonw.exe")
-    subprocess.Popen([pyw,os.path.join(root,"broker","rest_adapter.py")],cwd=root,creationflags=0x08000000 if os.name=="nt" else 0,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    subprocess.Popen([pyw,"-m","broker.rest_adapter"],cwd=root,creationflags=0x08000000 if os.name=="nt" else 0,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 ensure_broker()

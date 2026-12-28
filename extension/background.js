@@ -168,7 +168,7 @@ async function executeAction(msg) {
     if (!ok) throw new Error('ref_not_found');
     await cdp(tab_id, 'Input.insertText', { text: String(params.text || '') });
     result = { ok: true };
-  } else if (action === 'screenshot') {
+  } else if (action === 'focus') { const t=await chrome.tabs.get(tab_id); await chrome.windows.update(t.windowId,{focused:true}); await chrome.tabs.update(tab_id,{active:true}); result={ok:true,focused:true}; } else if (action === 'screenshot') {
     result = await cdp(tab_id, 'Page.captureScreenshot', { format: 'png' }); // {data: base64}
   } else if (action === 'open_tab') {
     if (!/^https?:\/\//.test(params.url || '')) throw new Error('url_not_allowed');
