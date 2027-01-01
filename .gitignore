@@ -1,0 +1,38 @@
+# Broker state / databases
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+data/
+
+# Tokens and secrets - never commit
+token*.json
+*.local.json
+.env
+.env.*
+
+# Watcher runtime state
+watcher/config.json
+*.heartbeat.json
+logs/
+*.log
+*.jsonl
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Filled native-host manifest (contains local absolute paths / extension ID)
+native-host/com.udit.uacf.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Watcher log rotation backup + heartbeat temp files
+*.log.jsonl.1
+*.jsonl.1
+*.heartbeat.json.tmp.*

@@ -1,8 +1,42 @@
-<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="sidepanel.css"></head>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UACF — agent control</title>
+<link rel="stylesheet" href="sidepanel.css">
+</head>
 <body>
-<header><div class="logo">U</div><div><h1>UACF</h1><p>Many agents · one browser · you in control</p></div><span id="live" class="live">● LIVE</span></header>
-<div class="stats"><div><b id="statActive">0</b><span>Active</span></div><div><b id="statHuman">0</b><span>Human</span></div><div><b id="statClaims">0</b><span>Claims</span></div></div>
-<div class="actions"><button id="refresh">↻ Refresh</button><button id="revokeAll" class="danger">⛔ Emergency revoke all</button></div>
-<div id="list"></div>
-<details><summary>Activity log</summary><pre id="log"></pre></details>
-<script src="sidepanel.js"></script></body></html>
+<header>
+  <div class="logo" aria-hidden="true">U</div>
+  <div class="titles">
+    <h1>UACF</h1>
+    <p>Many agents · one browser · you in control</p>
+  </div>
+  <span id="live" class="live unknown" role="status" aria-label="Broker connection: unknown">● UNKNOWN</span>
+</header>
+
+<div class="stats" aria-label="Summary">
+  <div><b id="statActive">–</b><span>Active</span></div>
+  <div><b id="statHuman">–</b><span>Human</span></div>
+  <div><b id="statClaims">–</b><span>Claims</span></div>
+</div>
+
+<div class="actions">
+  <button id="refresh" type="button">↻ Refresh</button>
+  <button id="revokeAll" type="button" class="danger" disabled>⛔ Emergency revoke all</button>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<div id="banner" class="banner" role="alert" hidden></div>
+
+<main id="list" aria-label="Claims and workspaces"></main>
+
+<details>
+  <summary>Activity log</summary>
+  <pre id="log" aria-label="Activity log, summarized"></pre>
+</details>
+
+<script src="sidepanel.js"></script>
+</body>
+</html>

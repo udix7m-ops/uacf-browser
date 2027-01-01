@@ -1,1 +1,159 @@
-{"description":"Assigned-tab browser control for any MCP harness. Human-only operations are intentionally absent.","name":"uacf","tools":[{"description":"Request assigned tab workspace","inputSchema":{"properties":{"conversation_id":{"type":"string"},"tab_ids":{"items":{"type":"integer"},"type":"array"},"urls":{"items":{"type":"string"},"type":"array"}},"required":["conversation_id","tab_ids"],"type":"object"},"name":"uacf_request_workspace"},{"description":"Navigate assigned tab","inputSchema":{"properties":{"tab_id":{"type":"integer"},"url":{"type":"string"},"workspace_id":{"type":"string"}},"required":["workspace_id","tab_id","url"],"type":"object"},"name":"uacf_navigate"},{"description":"Read assigned tab snapshot with refs","inputSchema":{"properties":{"tab_id":{"type":"integer"},"workspace_id":{"type":"string"}},"required":["workspace_id","tab_id"],"type":"object"},"name":"uacf_read_snapshot"},{"description":"Click ref in assigned tab","inputSchema":{"properties":{"ref":{"type":"integer"},"tab_id":{"type":"integer"},"workspace_id":{"type":"string"}},"required":["workspace_id","tab_id","ref"],"type":"object"},"name":"uacf_click_ref"},{"description":"Type into ref in assigned tab","inputSchema":{"properties":{"ref":{"type":"integer"},"tab_id":{"type":"integer"},"text":{"type":"string"},"workspace_id":{"type":"string"}},"required":["workspace_id","tab_id","ref","text"],"type":"object"},"name":"uacf_type_ref"},{"description":"Screenshot assigned tab","inputSchema":{"properties":{"tab_id":{"type":"integer"},"workspace_id":{"type":"string"}},"required":["workspace_id","tab_id"],"type":"object"},"name":"uacf_screenshot"},{"description":"Release workspace","inputSchema":{"properties":{"workspace_id":{"type":"string"}},"required":["workspace_id"],"type":"object"},"name":"uacf_release"}]}
+{
+  "name": "uacf",
+  "description": "Assigned-tab browser control for any MCP harness. Human-only operations are intentionally absent.",
+  "tools": [
+    {
+      "name": "uacf_request_claim",
+      "description": "Request human-approved workspace for tab IDs",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          },
+          "tab_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "conversation_id",
+          "tab_ids"
+        ]
+      }
+    },
+    {
+      "name": "uacf_open",
+      "description": "Open fresh tab in own UACF workspace",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "url"
+        ]
+      }
+    },
+    {
+      "name": "uacf_inventory",
+      "description": "List tabs extension reported",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "uacf_command",
+      "description": "If error paused_by_human: STOP, wait for human Done, do not re-claim. Run an action on the assigned tab",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "tab_id": {
+            "type": "integer"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "navigate",
+              "read_snapshot",
+              "click_ref",
+              "type_ref",
+              "focus",
+              "screenshot",
+              "open_tab",
+              "scroll",
+              "press_key",
+              "wait_for",
+              "extract",
+              "hover_ref",
+              "select_ref"
+            ]
+          },
+          "params": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "tab_id",
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "uacf_command_status",
+      "description": "Poll command result",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id"
+        ]
+      }
+    },
+    {
+      "name": "uacf_claim_status",
+      "description": "Poll a claim request by claim_id",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "claim_id"
+        ]
+      }
+    },
+    {
+      "name": "uacf_status",
+      "description": "Workspace status by workspace_id, or list own workspaces when omitted",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "uacf_release",
+      "description": "Release own workspace",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id"
+        ]
+      }
+    }
+  ]
+}

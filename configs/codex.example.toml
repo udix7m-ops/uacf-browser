@@ -1,0 +1,12 @@
+# Codex: merge into ~/.codex/config.toml. Forward slashes in paths.
+# Replace placeholders; prefer an environment/secret reference over a
+# literal token. Never commit a real token. MCP uses UACF_BROKER_URL
+# (not UACF_BROKER_PORT); UACF_BROKER_DB is for broker autostart.
+[mcp_servers.uacf]
+command = "py"
+args = ["-3", "REPLACE_WITH_REPO_ROOT/broker/mcp_server.py"]
+
+[mcp_servers.uacf.env]
+UACF_BROKER_URL = "http://127.0.0.1:8765"
+UACF_BROKER_DB = "C:/Users/REPLACE_WITH_WINDOWS_USER/Documents/UACF/uacf-broker.sqlite3"
+UACF_AGENT_TOKEN = "REPLACE_WITH_PER_AGENT_TOKEN"

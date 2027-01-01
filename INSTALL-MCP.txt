@@ -1,8 +1,113 @@
-Install UACF MCP for whole agent, all bots/sessions/projects, and future ones.
-- Hermes: per profile config.yaml, each bot separate + watcher for future profiles
-- Claude Code: user ~/.claude.json all sessions
-- Codex: ~/.codex/config.toml all
-- Cursor: ~/.cursor/mcp.json all
-- Antigravity: ~/.gemini/config/mcp_config.json all
-Server: broker/mcp_server.py, broker http://127.0.0.1:8765, own token per bot, never CDP fallback, reuse existing tab, one group per agent family.
-Verify tools list + one uacf_open call.
+UACF Browser - MCP install for every agent
+==========================================
+
+Goal: every agent (all bots / sessions / projects, including future ones)
+reaches the browser ONLY through UACF: broker authority, per-agent token,
+own tab group, default-deny for human/unassigned tabs, NO CDP fallback.
+
+Versions: extension 0.9.0, broker 0.3. After updating either, reload the
+unpacked extension and restart broker/MCP servers.
+
+Canonical data root: ~/Documents/UACF (%USERPROFILE%\Documents\UACF).
+Broker DB:      ~/Documents/UACF/uacf-broker.sqlite3
+Watcher token:  ~/Documents/UACF/token.uacf-watcher.local.json
+Broker, broker.admin, native host (.bat), watcher and installer all
+default there. Override anywhere = override everywhere, same value,
+or tokens provisioned into one DB will not exist in the other.
+
+Before MCP: principals provisioned, extension loaded unpacked, native
+host registered (manifest path -> native-host\uacf-native-host.bat,
+registry HKCU\Software\Google\Chrome\NativeMessagingHosts\com.udit.uacf,
+default value = absolute manifest path), watcher installed. Broker may
+be started by hand (py -3 -m broker.rest_adapter) or auto-started by
+the MCP server (below). Full steps + security model: README.md and
+docs/SECURITY.md. Physical Windows proof: NOT RUN yet.
+
+Provisioning (exact commands, from repo root; token printed ONCE each):
+  py -3 -m broker.admin provision hermes-a    --type agent
+  py -3 -m broker.admin provision claude      --type agent
+  py -3 -m broker.admin provision codex       --type agent
+  py -3 -m broker.admin provision cursor      --type agent
+  py -3 -m broker.admin provision antigravity --type agent
+  py -3 -m broker.admin provision marcus      --type human
+  py -3 -m broker.admin list
+  py -3 -m broker.admin rotate hermes-a
+  py -3 -m broker.admin revoke hermes-a
+IDs must match the watcher map (hermes.exe->hermes-a, claude.exe->claude,
+codex.exe->codex, cursor.exe->cursor, antigravity.exe->antigravity); a
+renamed agentMap ID must be provisioned under that exact name. Human
+token (marcus) is for approvals - never in an agent config. The
+uacf-watcher principal is created by watcher\install-watcher.ps1.
+broker.admin uses UACF_BROKER_DB if set, else the canonical DB - run it
+against the same DB the broker reads. Rotate kills the old token
+immediately: update the agent config and restart its MCP server.
+
+Per-agent config (copy the snippet from configs/, fill placeholders;
+paths in snippets use forward slashes):
+- Hermes:      per-profile config.yaml          -> configs/hermes.example.yaml
+               (each profile/bot gets its OWN token; add the snippet to
+               each profile, and to your profile template so future
+               profiles inherit it - the watcher covers direct launches,
+               it does not create MCP config for new profiles)
+- Claude Code: ~/.claude.json (user scope)      -> configs/claude.example.json
+- Codex:       ~/.codex/config.toml             -> configs/codex.example.toml
+- Cursor:      ~/.cursor/mcp.json               -> configs/cursor.example.json
+- Antigravity: ~/.gemini/config/mcp_config.json -> configs/antigravity.example.json
+
+Server: broker/mcp_server.py (stdio). Env per snippet:
+  UACF_BROKER_URL  http://127.0.0.1:8765  (MCP reads the URL, NOT
+                   UACF_BROKER_PORT - that is only the REST adapter's
+                   listen port. Moving ports = change every URL.)
+  UACF_BROKER_DB   C:/Users/<you>/Documents/UACF/uacf-broker.sqlite3
+                   (honoured by broker autostart; keep canonical)
+  UACF_AGENT_TOKEN that agent/profile's own token, via the client's
+                   environment/secret mechanism. NEVER commit a real
+                   token; snippets contain placeholders only.
+
+Broker autostart: the MCP server health-checks UACF_BROKER_URL on
+launch; if no healthy broker answers and the URL is loopback, it spawns
+broker.rest_adapter detached (port from the URL), waits for /health,
+and the broker outlives the MCP session. The autostarted broker's
+environment is stripped of UACF_AGENT_TOKEN and UACF_AUTO_APPROVE, so
+an agent config cannot leak its token into the broker or silently
+enable auto-approve. UACF_BROKER_AUTOSTART=0 in the MCP env disables
+autostart. If a broker is already running, autostart does nothing and
+that broker's DB/env win - a DB mismatch shows up as invalid tokens.
+
+Environment overrides (exact PowerShell syntax, same session):
+  $env:UACF_BROKER_DB   = "$env:USERPROFILE\Documents\UACF\uacf-broker.sqlite3"
+  $env:UACF_DATA_ROOT   = "$env:USERPROFILE\Documents\UACF"
+  $env:UACF_BROKER_URL  = "http://127.0.0.1:8765"
+  $env:UACF_BROKER_PORT = "8765"
+  Remove-Item Env:UACF_AUTO_APPROVE -ErrorAction SilentlyContinue
+
+Rules that install must preserve:
+- Auto-approve OFF by default. UACF_AUTO_APPROVE=1 is an explicit,
+  dangerous opt-in (token holders get tabs with no human click), and
+  MCP autostart strips it - only a hand-started broker can have it.
+- Intent auto-assign exception: only the watcher may register intents;
+  a pending intent auto-assigns the first unassigned tab with the exact
+  matching URL, no human click. Same-URL race: if the human opens the
+  identical URL in that window, the human tab can be assigned instead.
+  Agent tokens cannot register intents (no self-assign).
+- open_workspace session inheritance: a fresh agent tab is in the
+  human's Chrome profile with logged-in sessions/cookies. Tab
+  assignment is not identity isolation; the agent acts on sites as the
+  human inside its assigned tab.
+- Direct workspace creation over existing tabs stays gated.
+- Risky actions wait for human approval of that action.
+- Never CDP fallback: no --remote-debugging-port launches, no raw CDP
+  attach, no alternate driver on the human profile when UACF denies.
+  The extension debugger acts only inside an already-assigned tab.
+- Reuse the agent's existing assigned tab/group; one group per agent
+  family; do not claim human tabs.
+
+Verify after install, per agent:
+1. MCP tool list loads (uacf_* tools visible).
+2. One uacf_open call lands in that agent's own tab group.
+3. A human/unassigned tab is refused (default-deny actually denies).
+4. A claim/risky action waits for human approval (auto-approve off).
+5. Broker /health returns ok=true with a uacf service name.
+
+LICENSE: no LICENSE file yet - owner decision pending. Default
+copyright applies until one is added.

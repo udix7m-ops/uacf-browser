@@ -26,13 +26,13 @@
     "tabs",
     "nativeMessaging",
     "storage",
-    "alarms",
-    "webNavigation"
+    "alarms"
   ],
+  "incognito": "not_allowed",
   "side_panel": {
     "default_path": "sidepanel.html"
   },
-  "version": "0.8.1",
+  "version": "0.9.0",
   "content_scripts": [
     {
       "matches": [
@@ -51,16 +51,5 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "icons/logo-512.png"
-      ],
-      "matches": [
-        "http://*/*",
-        "https://*/*"
-      ]
-    }
-  ],
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4HsArLhOydU1/4ZUt9UjOScQrNZRzAp4aycW5yBxRkCMd1hkO8JepVo8qKBhwRxellktCcTn1hVTLONW8RwTHC0SKe3jsut8r7FSVscqTQ37BEa4NaNPVfbRGMwvSO+GAMEb0coFix7ATJndUf1iIghwDxolzS88/oYhaD9M+rlmRMuKGBnTpGCAgyVo2ye57O0CTVteAWz8YmqUuBORtUkjAsv3BTMSI+cG0BOg4cjfwUcgv/wZM/nLykZLt27cUG/+4lJdzAbBLP6mRhZvj6RLYxQey+/1l6DS9wVib8n+51PPyhbkYMBbgpKYpMKabOxtjxR5W1+h/vPseXU4OwIDAQAB"
 }

@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "uacf": {
+      "command": "py",
+      "args": [
+        "-3",
+        "REPLACE_WITH_REPO_ROOT/broker/mcp_server.py"
+      ],
+      "env": {
+        "UACF_BROKER_URL": "http://127.0.0.1:8765",
+        "UACF_BROKER_DB": "C:/Users/REPLACE_WITH_WINDOWS_USER/Documents/UACF/uacf-broker.sqlite3",
+        "UACF_AGENT_TOKEN": "REPLACE_WITH_PER_AGENT_TOKEN"
+      }
+    }
+  }
+}
