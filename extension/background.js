@@ -219,7 +219,7 @@ function connect() {
 function report(msg) { try { connect()?.postMessage(msg); } catch (_) {} }
 function humanOp(op, extra = {}) {
   return new Promise(resolve => {
-    const id = 'req-' + Math.random().toString(36).slice(2);
+    const id = 'req-' + (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
     humanWaiters.set(id, resolve);
     report({ kind: 'human_op', request_id: id, op, ...extra });
     setTimeout(() => { if (humanWaiters.delete(id)) resolve({ error: 'native_host_timeout' }); }, 5000);
@@ -540,6 +540,21 @@ async function finalizeCommand(msg, ok, error) {
 }
 
 // ---------- execute ----------
+// Tell the broker a risky action was blocked, with the authoritative
+// DOM-derived category/fingerprint/label, so it becomes a pending request
+// in the sidepanel. Never includes typed text or field values.
+function reportRiskyBlocked(msg, category, fingerprint, label, ref) {
+  report({ kind: 'risky_blocked', command_id: msg.command_id, workspace_id: msg.workspace_id,
+    tab_id: msg.tab_id, epoch: msg.epoch, action: msg.action, risk_category: category,
+    fingerprint: fingerprint || null, label: label ? String(label).slice(0, 120) : null,
+    ref: Number.isInteger(ref) ? ref : null });
+}
+// Approval is bound, not a bare boolean: broker must name the exact risk
+// category (and fingerprint, when the request carried one) it approved.
+function riskyApprovedFor(msg, category, fingerprint) {
+  return msg.risky_approved === true && !!category && msg.risky_category === category
+    && (!msg.risky_fingerprint || msg.risky_fingerprint === fingerprint);
+}
 function refContext(msg, v) {
   const ref = msg.params?.ref;
   if (!Number.isInteger(ref) || ref < 0) throw new Error('invalid_ref');
@@ -551,9 +566,13 @@ function refContext(msg, v) {
   if (snap.url !== v.tab.url) throw new Error('stale_snapshot_url_changed');
   const entry = snap.refs && snap.refs[String(ref)];
   if (!entry) throw new Error('ref_not_in_snapshot');
-  const approved = msg.risky_approved === true; // top-level broker field ONLY: params is agent-controlled
-  if (entry.risk_category && !approved) throw new Error('risky_action_requires_human_approval');
-  return { ref, entry, approved };
+  // Top-level broker fields ONLY: params is agent-controlled.
+  const approved = riskyApprovedFor(msg, entry.risk_category, entry.fingerprint);
+  if (entry.risk_category && !approved) {
+    reportRiskyBlocked(msg, entry.risk_category, entry.fingerprint, entry.text, ref);
+    throw new Error('risky_action_requires_human_approval');
+  }
+  return { ref, entry, approved, category: msg.risky_category || null };
 }
 // Atomic in-page verify (+ optional act): fingerprint, disabled and current
 // risk are checked in the same script that clicks/focuses/selects, so a DOM
@@ -568,7 +587,7 @@ function refScript(msg, ctx, act) {
     if(__fp(e)!==${JSON.stringify(ctx.entry.fingerprint)}) return {ok:false,error:'fingerprint_mismatch_stale_snapshot'};
     if(e.disabled||(e.getAttribute&&e.getAttribute('aria-disabled')==='true')) return {ok:false,error:'element_disabled'};
     const risk=__risk(e);
-    if(risk && ${ctx.approved ? 'false' : 'true'}) return {ok:false,error:'risky_action_requires_human_approval',risk_category:risk};
+    if(risk && !(${ctx.approved ? 'true' : 'false'} && risk===${JSON.stringify(ctx.category)})) return {ok:false,error:'risky_action_requires_human_approval',risk_category:risk};
     ${act}
   })()`;
 }
@@ -611,7 +630,7 @@ async function dispatchAction(msg) {
       const prev = state.snapshots[String(tab_id)];
       const gen = (prev && Number.isInteger(prev.generation) ? prev.generation : 0) + 1;
       const refs = {};
-      for (const r of result.refs || []) refs[String(r.ref)] = { fingerprint: r.fingerprint, risk_category: r.risk_category, tag: r.tag, type: r.type };
+      for (const r of result.refs || []) refs[String(r.ref)] = { fingerprint: r.fingerprint, risk_category: r.risk_category, tag: r.tag, type: r.type, text: String(r.text || '').slice(0, 120) };
       state.snapshots[String(tab_id)] = { generation: gen, url: result.url, workspace_id, epoch: msg.epoch, at: Date.now(), refs };
       await saveLocked();
       return gen;
@@ -626,6 +645,9 @@ async function dispatchAction(msg) {
         : `e.value=${JSON.stringify(String(params.value ?? ''))}; e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return {ok:true};`;
     await validateExecuteWithTab(msg);
     result = await evaluate(tab_id, refScript(msg, ctx, act));
+    if (result && result.error === 'risky_action_requires_human_approval') {
+      reportRiskyBlocked(msg, result.risk_category, ctx.entry.fingerprint, ctx.entry.text, ctx.ref);
+    }
   } else if (action === 'type_ref') {
     const ctx = refContext(msg, v);
     await validateExecuteWithTab(msg);
@@ -653,7 +675,6 @@ async function dispatchAction(msg) {
   } else if (action === 'press_key') {
     const key = String(params.key || 'Enter');
     if (!key || key.length > 20 || /[\u0000-\u001f]/.test(key)) throw new Error('invalid_key');
-    const approved = msg.risky_approved === true; // top-level broker field ONLY
     if (params.ref != null) {
       const ctx = refContext(msg, v);
       await validateExecuteWithTab(msg);
@@ -672,15 +693,22 @@ async function dispatchAction(msg) {
         if(__fp(e)!==${JSON.stringify(ctx.entry.fingerprint)}) return {ok:false,error:'fingerprint_mismatch_stale_snapshot'};
         return {ok:true,risk_category:__risk(e)}; })()`);
       if (!active || active.ok === false) return finishResult(msg, active || { ok: false, error: 'focus_lost_before_key' });
-      if (active.risk_category && !approved) throw new Error('risky_action_requires_human_approval');
+      if (active.risk_category && !riskyApprovedFor(msg, active.risk_category, ctx.entry.fingerprint)) {
+        reportRiskyBlocked(msg, active.risk_category, ctx.entry.fingerprint, ctx.entry.text, ctx.ref);
+        throw new Error('risky_action_requires_human_approval');
+      }
     } else {
       // No ref: gate on the focused element's risk (e.g. Enter in a
       // password/payment/send context).
       await validateExecuteWithTab(msg);
       const active = await evaluate(tab_id, `(() => { ${PAGE_HELPERS}
         const e=document.activeElement; if(!e||e===document.body) return {ok:true,risk_category:null};
-        return {ok:true,risk_category:__risk(e)}; })()`);
-      if (active?.risk_category && !approved) throw new Error('risky_action_requires_human_approval');
+        const d=__describe(e,-1);
+        return {ok:true,risk_category:__risk(e),fingerprint:__fp(e),label:d.text}; })()`);
+      if (active?.risk_category && !riskyApprovedFor(msg, active.risk_category, active.fingerprint)) {
+        reportRiskyBlocked(msg, active.risk_category, active.fingerprint, active.label, null);
+        throw new Error('risky_action_requires_human_approval');
+      }
     }
     // Suppress the content-script human-key takeover for our synthetic key.
     try { await chrome.tabs.sendMessage(tab_id, { type: 'uacf.suppress_keys', ms: 1500 }); } catch (_) {}
@@ -1020,7 +1048,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // Privileged control plane: extension pages only (side panel/popup).
     // A content script (any web page context) can never approve/deny/revoke
     // or read full status.
-    if (['uacf.status', 'uacf.pending_claims', 'uacf.approve_claim', 'uacf.deny_claim', 'uacf.revoke', 'uacf.revoke_all'].includes(msg.type) && !extPage) {
+    if (['uacf.status', 'uacf.pending_claims', 'uacf.approve_claim', 'uacf.deny_claim', 'uacf.pending_risky', 'uacf.approve_risky', 'uacf.deny_risky', 'uacf.revoke', 'uacf.revoke_all'].includes(msg.type) && !extPage) {
       return { ok: false, error: 'unauthorized_sender' };
     }
     if (['uacf.tab_state', 'uacf.takeover', 'uacf.resume'].includes(msg.type) && !extPage && !content) {
@@ -1062,6 +1090,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'uacf.approve_claim' || msg.type === 'uacf.deny_claim') {
       if (msg.claim_id == null || String(msg.claim_id).length > 128) return { ok: false, error: 'invalid_claim_id' };
       return { ok: true, ...(await humanOp(msg.type === 'uacf.approve_claim' ? 'approve_claim' : 'deny_claim', { claim_id: msg.claim_id })) };
+    }
+    if (msg.type === 'uacf.pending_risky') return { ok: true, ...(await humanOp('pending_risky')) };
+    if (msg.type === 'uacf.approve_risky' || msg.type === 'uacf.deny_risky') {
+      if (msg.request_id == null || String(msg.request_id).length > 128) return { ok: false, error: 'invalid_request_id' };
+      return { ok: true, ...(await humanOp(msg.type === 'uacf.approve_risky' ? 'approve_risky_request' : 'deny_risky_request', { request_id: msg.request_id })) };
     }
     if (msg.type === 'uacf.takeover' || msg.type === 'uacf.resume') {
       validateId(msg.workspace_id, 'workspace_id');

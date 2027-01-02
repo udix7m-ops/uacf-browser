@@ -222,7 +222,7 @@ def handle_message(line):
 
     if method == "initialize":
         result = {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "uacf", "version": "0.3.0"}}
+                  "serverInfo": {"name": "uacf", "version": "0.4.0"}}
     elif method == "ping":
         result = {}
     elif method == "tools/list":

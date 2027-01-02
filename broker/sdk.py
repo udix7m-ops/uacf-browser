@@ -73,6 +73,11 @@ class UACFClient:
     def command_status(self, command_id):
         return self._post("/v1/command-status", {"command_id": command_id})
 
+    def risky_request_status(self, request_id):
+        """Poll a risky-approval request (pending/approved/denied/...).
+        Approval is human-only; after 'approved', retry the same command."""
+        return self._post("/v1/risky/status", {"request_id": request_id})
+
     def claim_status(self, claim_id):
         return self._post("/v1/claims/status", {"claim_id": claim_id})
 

@@ -95,7 +95,7 @@ class RestTests(unittest.TestCase):
 
     def test_health_ok_and_no_store(self):
         status, headers, body = http("GET", self.srv.base + "/health?x=1")
-        self.assertEqual((status, body), (200, {"ok": True, "service": "uacf-broker", "version": "0.3.0"}))
+        self.assertEqual((status, body), (200, {"ok": True, "service": "uacf-broker", "version": "0.4.0"}))
         self.assertEqual(headers.get("Cache-Control"), "no-store")
 
     def test_unknown_route_404(self):
@@ -412,7 +412,7 @@ class Loop3AdapterTests(unittest.TestCase):
         try:
             mcp_server.urllib.request.urlopen = lambda *a, **k: Resp({"ok": True, "service": "other"})
             self.assertFalse(mcp_server._health_ok("http://127.0.0.1:8765"))
-            mcp_server.urllib.request.urlopen = lambda *a, **k: Resp({"ok": True, "service": "uacf-broker", "version": "0.3.0"})
+            mcp_server.urllib.request.urlopen = lambda *a, **k: Resp({"ok": True, "service": "uacf-broker", "version": "0.4.0"})
             self.assertTrue(mcp_server._health_ok("http://127.0.0.1:8765"))
             mcp_server.urllib.request.urlopen = lambda *a, **k: Resp({"ok": True})
             self.assertTrue(mcp_server._health_ok("http://127.0.0.1:8765"))

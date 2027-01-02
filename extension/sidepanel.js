@@ -10,10 +10,12 @@ const listEl = $('list'), logEl = $('log'), liveEl = $('live'),
 
 let workspaces = [];
 let claims = [];
+let risky = [];
 let tabsById = new Map();
 let haveData = false;        // at least one side (status or claims) loaded
 let haveStatus = false;
 let haveClaims = false;
+let haveRisky = false;
 let lastError = null;        // message of the most recent failed refresh
 let refreshing = false;
 let refreshQueued = false;
@@ -167,6 +169,54 @@ function claimCard(c) {
   return card;
 }
 
+
+const RISKY_LABEL = { pay: 'Pay', delete: 'Delete', send: 'Send', password: 'Password', credential_fill: 'Credential' };
+function riskyCard(r) {
+  const card = el('article', 'card risky risky-' + String(r.risk_category || 'send'));
+  const { row, who } = cardHead(r.agent_id, RISKY_LABEL[r.risk_category] || r.risk_category || 'Risky', 'risky-pill');
+  const meta = [`agent ${r.agent_id || 'unknown'}`, String(r.action || '')];
+  if (r.workspace_id) meta.push(`workspace ${r.workspace_id}`);
+  who.append(el('div', 'meta', meta.join(' · ')));
+  card.append(row);
+  // Element label is page-controlled: textContent only, never innerHTML.
+  const what = el('div', 'risky-what');
+  what.append(el('span', 'risky-what-label', r.label_source === 'extension' ? 'Element' : 'Agent-described element'));
+  what.append(el('span', 'risky-element', r.label ? `\u201c${r.label}\u201d` : '(no label captured)'));
+  card.append(what);
+  card.append(tabsList([r.tab_id], r.origin ? [r.origin] : []));
+  const facts = el('div', 'risky-facts');
+  if (r.fingerprint) facts.append(el('span', 'mono', `fingerprint ${String(r.fingerprint).slice(0, 18)}`));
+  else facts.append(el('span', 'mono', 'fingerprint not captured (agent-described)'));
+  const expiry = el('span', 'mono risky-expiry');
+  expiry.dataset.expires = r.expires || '';
+  facts.append(expiry);
+  card.append(facts);
+  const btns = el('div', 'btns');
+  const approve = el('button', 'approve', '✓ Approve once');
+  const deny = el('button', 'danger', '✕ Deny');
+  approve.type = deny.type = 'button';
+  approve.addEventListener('click', () => runAction([approve, deny], approve, 'Approving…', async () => {
+    checkResult(await send('uacf.approve_risky', { request_id: r.id }), 'approve_risky');
+    log(`risky ${r.risk_category} approved once for ${prettyAgent(r.agent_id)}`);
+  }, `Approved once — ${prettyAgent(r.agent_id)} must retry the same action`));
+  deny.addEventListener('click', () => runAction([approve, deny], deny, 'Denying…', async () => {
+    checkResult(await send('uacf.deny_risky', { request_id: r.id }), 'deny_risky');
+    log(`risky ${r.risk_category} denied for ${prettyAgent(r.agent_id)}`);
+  }, `Denied ${prettyAgent(r.agent_id)}'s risky action`));
+  btns.append(approve, deny);
+  card.append(btns, el('p', 'risky-note', 'One use · this element only · agent must retry the identical action. Nothing runs until it does.'));
+  return card;
+}
+function tickRiskyExpiry() {
+  document.querySelectorAll('.risky-expiry').forEach(n => {
+    const exp = Number(n.dataset.expires);
+    if (!Number.isFinite(exp) || !exp) { n.textContent = ''; return; }
+    const left = Math.max(0, Math.round(exp - Date.now() / 1000));
+    n.textContent = left > 0 ? `expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'expired';
+  });
+}
+setInterval(tickRiskyExpiry, 1000);
+
 function workspaceCard(w) {
   const card = el('article', 'card');
   const state = String(w.state || 'unknown');
@@ -245,6 +295,7 @@ function relevantTabsSignature() {
   const ids = new Set();
   claims.forEach(c => asArray(c.tab_ids).forEach(id => ids.add(Number(id))));
   workspaces.forEach(w => asArray(w.tab_ids).forEach(id => ids.add(Number(id))));
+  risky.forEach(r => ids.add(Number(r.tab_id)));
   return [...ids].sort((a, b) => a - b).map(id => {
     const t = tabsById.get(id);
     return t ? [id, t.title || '', t.url || ''] : [id, null];
@@ -255,6 +306,8 @@ function render() {
   $('statActive').textContent = haveStatus ? workspaces.filter(w => w.state === 'active').length : '–';
   $('statHuman').textContent = haveStatus ? workspaces.filter(w => w.state === 'human').length : '–';
   $('statClaims').textContent = haveClaims ? claims.length : '–';
+  $('statRisky').textContent = haveRisky ? risky.length : '–';
+  try { chrome.action.setBadgeText({ text: risky.length ? String(risky.length) : '' }); } catch (_) {}
   updateRevokeAll();
 
   if (lastError && haveData) {
@@ -268,8 +321,8 @@ function render() {
   // and in-progress confirms survive the 3s poll. Age bucket keeps claim
   // ages honest without re-rendering every tick.
   const signature = JSON.stringify({
-    c: claims, w: workspaces, t: relevantTabsSignature(),
-    err: lastError, hs: haveStatus, hc: haveClaims,
+    c: claims, w: workspaces, r: risky, t: relevantTabsSignature(),
+    err: lastError, hs: haveStatus, hc: haveClaims, hr: haveRisky,
     ageBucket: Math.floor(Date.now() / 30000),
     confirming: [...confirmingRevoke].sort(),
   });
@@ -288,7 +341,7 @@ function render() {
     listEl.append(box);
     return;
   }
-  if (!claims.length && !workspaces.length) {
+  if (!claims.length && !workspaces.length && !risky.length) {
     const box = el('div', 'empty');
     box.append(el('b', '', 'No agents yet'),
       el('span', '', haveData
@@ -296,6 +349,11 @@ function render() {
         : 'Connecting…'));
     listEl.append(box);
     return;
+  }
+  if (risky.length) {
+    listEl.append(el('h2', 'section', `Risky approvals (${risky.length})`));
+    risky.forEach(r => listEl.append(riskyCard(r)));
+    tickRiskyExpiry();
   }
   if (claims.length) {
     listEl.append(el('h2', 'section', `Pending claims (${claims.length})`));
@@ -367,9 +425,10 @@ async function refresh() {
   clearTimeout(refreshTimer);
   refreshBtn.disabled = true;
   try {
-    const [statusR, pendingR] = await Promise.allSettled([
+    const [statusR, pendingR, riskyR] = await Promise.allSettled([
       send('uacf.status'),
       send('uacf.pending_claims'),
+      send('uacf.pending_risky'),
     ]);
     const errors = [];
     let nativeOk;
@@ -397,12 +456,20 @@ async function refresh() {
       // Claims failure alone does NOT flip the connection pill: status
       // (and its native_ok) already told the truth above.
     }
+    try {
+      if (riskyR.status === 'rejected') throw riskyR.reason;
+      const pendingRisky = checkResult(riskyR.value, 'pending_risky');
+      risky = Array.isArray(pendingRisky.risky_requests) ? pendingRisky.risky_requests : [];
+      haveRisky = true;
+    } catch (e) {
+      errors.push(`risky: ${String((e && e.message) || e)}`);
+    }
     if (nativeOk !== undefined) {
       const summary = `status ok · ${workspaces.length} workspace(s) · ${claims.length} claim(s) · ` +
-        `${tabsById.size} tab(s) · native ${nativeOk === true ? 'ok' : nativeOk === false ? 'down' : 'unknown'}`;
+        `${risky.length} risky · ${tabsById.size} tab(s) · native ${nativeOk === true ? 'ok' : nativeOk === false ? 'down' : 'unknown'}`;
       if (summary !== lastStatusSummary) { lastStatusSummary = summary; log(summary); }
     }
-    haveData = haveStatus || haveClaims;
+    haveData = haveStatus || haveClaims || haveRisky;
     lastError = errors.length ? errors.join('; ') : null;
     failStreak = errors.length ? failStreak + 1 : 0;
     if (errors.length) log(`refresh partial/failed: ${lastError} (backoff streak ${failStreak})`);

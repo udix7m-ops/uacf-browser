@@ -33,7 +33,7 @@ def _status_for(code):
         "paused_by_human" in code
         or "stale" in code
         or code in {
-            "tab_already_assigned", "claim_not_pending", "principal_exists",
+            "tab_already_assigned", "claim_not_pending", "risky_request_not_pending", "principal_exists",
             "permit_already_used", "permit_expired", "workspace_not_active",
             "not_in_human_control", "origin_locked_by_other_workspace",
         }
@@ -83,12 +83,16 @@ def _routes(token, data):
         "/v1/human/confirm-resume": lambda: broker.confirm_resume(token, data["workspace_id"]),
         "/v1/human/revoke": lambda: broker.emergency_revoke(token, data["workspace_id"]),
         "/v1/human/approve-risky": lambda: _approve_risky(token, data),
+        "/v1/human/risky": lambda: {"risky_requests": broker.pending_risky(token)},
+        "/v1/human/approve-risky-request": lambda: {"risky_request": broker.approve_risky_request(token, data["request_id"])},
+        "/v1/human/deny-risky-request": lambda: broker.deny_risky_request(token, data["request_id"]),
+        "/v1/risky/status": lambda: broker.risky_request_status(token, data["request_id"]),
     }
 
 
 class H(BaseHTTPRequestHandler):
     timeout = REQUEST_TIMEOUT
-    server_version = "UACF/0.3"
+    server_version = "UACF/0.4"
 
     def _send(self, code, obj):
         body = json.dumps(obj).encode()
@@ -107,7 +111,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self._path() == "/health":
-            return self._send(200, {"ok": True, "service": "uacf-broker", "version": "0.3.0"})
+            return self._send(200, {"ok": True, "service": "uacf-broker", "version": "0.4.0"})
         return self._send(404, {"error": "not_found"})
 
     def do_POST(self):

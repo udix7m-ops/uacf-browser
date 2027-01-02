@@ -42,7 +42,7 @@ header p{margin:2px 0 0;color:var(--muted);font-size:12px;overflow:hidden;text-o
 .live.offline{color:var(--bad);background:var(--bad-bg);border-color:var(--bad-border)}
 .live.unknown{color:var(--warn);background:var(--warn-bg);border-color:var(--warn-border)}
 
-.stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:18px 0 14px}
+.stats{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px;margin:18px 0 14px}
 .stats div{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
   padding:12px 8px;text-align:center;box-shadow:var(--shadow)}
 .stats b{display:block;font-size:25px;line-height:1.1}
@@ -111,3 +111,28 @@ pre{white-space:pre-wrap;word-break:break-word;font-size:11px;line-height:1.6;co
   *{transition:none!important;animation:none!important}
   button:hover:not(:disabled){transform:none}
 }
+
+/* Risky approval card — pastel/frosted, hairline border, 8px radius.
+   Category = pastel status fill, never neon. */
+.card.risky{border-radius:8px;border:1px solid var(--border-strong);
+  background:rgba(255,255,255,.72);backdrop-filter:blur(14px);
+  box-shadow:0 12px 32px rgba(23,26,38,.10),0 2px 6px rgba(23,26,38,.06)}
+@media (prefers-color-scheme:dark){.card.risky{background:rgba(35,40,66,.72)}}
+.card.risky-pay{border-top:4px solid #e8b34b}
+.card.risky-delete{border-top:4px solid #e58a97}
+.card.risky-send{border-top:4px solid #7fb2e5}
+.card.risky-password,.card.risky-credential_fill{border-top:4px solid #b39ddb}
+.pill.risky-pill{background:#fdf3e0;color:#7c4a03;border-color:#eec27f;border-radius:6px}
+.risky-pay .pill.risky-pill{background:#fdf3e0;color:#7c4a03}
+.risky-delete .pill.risky-pill{background:#fdeef0;color:#8c1d2f;border-color:#f3b3ba}
+.risky-send .pill.risky-pill{background:#e8f1fd;color:#1d4e89;border-color:#b9d4f5}
+.risky-password .pill.risky-pill,.risky-credential_fill .pill.risky-pill{background:#f1eafd;color:#4a2d82;border-color:#d3c2f5}
+.risky-what{margin-top:12px;display:grid;gap:2px}
+.risky-what-label{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);font-weight:700}
+.risky-element{font-size:16px;font-weight:800;overflow-wrap:anywhere}
+.risky-facts{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;color:var(--muted);font-size:12px}
+.mono{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
+.risky-expiry{font-weight:700}
+.risky-note{margin:9px 0 0;color:var(--muted);font-size:12px}
+.card.risky .btns button{border-radius:8px}
+h1,.agent{font-family:'Space Grotesk',Inter,system-ui,sans-serif}

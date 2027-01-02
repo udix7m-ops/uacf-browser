@@ -5,8 +5,8 @@ MCP server so several local agents (Hermes, Claude Code, Codex, Cursor,
 Antigravity) can each drive **only their own assigned tabs** in one shared
 browser, under human authority.
 
-**Versions:** extension **0.9.0** (`extension/manifest.json`), broker
-**0.3** (REST `UACF/0.3`, MCP `serverInfo` 0.3.x). After updating,
+**Versions:** extension **0.10.0** (`extension/manifest.json`), broker
+**0.4** (REST `UACF/0.4`, MCP `serverInfo` 0.4.x). After updating,
 reload the unpacked extension and restart the broker/MCP servers — a
 stale extension against a new broker (or vice versa) is a classic
 "nothing works" cause.
@@ -55,7 +55,7 @@ sent off-loopback.
 |---|---|---|
 | Broker | `broker/` | Local authority. Principals, scopes, workspaces, claims, approvals, audit. REST on `127.0.0.1:8765` by default. |
 | MCP server | `broker/mcp_server.py` | Stdio MCP front-end each agent launches; talks to the broker with that agent's own token. Auto-starts the broker if it is down (see below). |
-| Extension | `extension/` | Chrome MV3 companion (0.9.0). Owns tab groups; executes broker commands inside assigned tabs only. |
+| Extension | `extension/` | Chrome MV3 companion (0.10.0). Owns tab groups; executes broker commands inside assigned tabs only. |
 | Native host | `native-host/` | Chrome native-messaging bridge between extension and broker DB, launched via `uacf-native-host.bat`. |
 | Watcher | `watcher/` | Windows PowerShell. Attributes direct agent browser launches and posts a launch *intent* to the broker. Log-only when there is no URL. |
 
@@ -95,9 +95,13 @@ sent off-loopback.
   on sites as you. Risky-action approval still gates classified actions,
   but do not treat an agent tab as a sandbox — log out of, or keep out
   of this profile, accounts an agent must never touch.
-- **Risky actions need human approval.** Actions the broker classifies as
-  risky are held until the human approves that specific action for that
-  workspace; approval is not a blanket grant.
+- **Risky actions need human approval.** A risky action (pay/delete/send/
+  password) is not executed: it becomes a pending request in the side
+  panel showing the agent, element label, tab and fingerprint. Approve
+  once or deny there (or via the human REST routes); approval is one-use,
+  bound to that element/category/params, expires in 2 minutes, and the
+  agent must retry the identical action. Denial blocks re-asking the
+  same action for 2 minutes. Approval is not a blanket grant.
 - **One token per agent/profile, least scope.** The watcher token carries
   only the `intent` scope. Agent tokens carry browser scope for their own
   workspaces only. Never share a token between agents, never commit one.

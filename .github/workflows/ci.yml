@@ -1,4 +1,6 @@
 name: CI
+permissions:
+  contents: read
 on:
   push:
     branches: [main]
@@ -6,6 +8,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,4 +24,5 @@ jobs:
           node --check extension/background.js
           node --check extension/content.js
           node --check extension/sidepanel.js
-          python -c "import json; json.load(open('extension/manifest.json')); json.load(open('broker/mcp_tools.json'))"
+          python -c "import json,glob; [json.load(open(f)) for f in ['extension/manifest.json','broker/mcp_tools.json']+glob.glob('configs/*.json')]"
+          python -c "import tomllib; tomllib.load(open('configs/codex.example.toml','rb'))"

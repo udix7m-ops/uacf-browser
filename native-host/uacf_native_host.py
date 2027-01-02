@@ -14,7 +14,8 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from broker.core import Broker, UACFError  # noqa: E402
 
-MAX_FRAME = 16 * 1024 * 1024  # 16 MiB inbound frame cap / outbound guard
+MAX_FRAME = 16 * 1024 * 1024  # 16 MiB inbound frame cap
+MAX_OUTBOUND = 1024 * 1024  # Chrome caps host->extension messages at 1 MB
 _SAFE_CODE = re.compile(r"^[a-z0-9_]+$")
 
 _default_db = os.path.join(os.path.expanduser("~"), "Documents", "UACF", "uacf-broker.sqlite3")
@@ -42,8 +43,14 @@ def send(obj, stream=None):
     a small error frame is sent instead. Returns True if obj was sent."""
     stream = stream if stream is not None else sys.stdout.buffer
     data = json.dumps(obj).encode()
-    if len(data) > MAX_FRAME:
-        data = json.dumps({"kind": "error", "error": "message_too_large"}).encode()
+    if len(data) > MAX_OUTBOUND:
+        err = {"kind": "error", "error": "message_too_large"}
+        if isinstance(obj, dict) and obj.get("kind") == "human_op_result":
+            # Keep the request_id so the extension waiter resolves instead
+            # of hanging until its timeout.
+            err = {"kind": "human_op_result", "request_id": obj.get("request_id"),
+                   "result": {"error": "message_too_large"}}
+        data = json.dumps(err).encode()
         with lock:
             stream.write(struct.pack("<I", len(data)))
             stream.write(data)
@@ -120,7 +127,7 @@ def handle_message(msg, send_fn=send):
                     b.record_result(msg["command_id"], msg)
         elif kind == "error" and msg.get("command_id"):
             b.record_result(msg["command_id"], msg)
-        elif kind in ("human", "revoked", "released", "tab_seen", "tab_removed"):
+        elif kind in ("human", "revoked", "released", "tab_seen", "tab_removed", "risky_blocked"):
             b.extension_event(msg)
         elif kind == "human_op":
             try:

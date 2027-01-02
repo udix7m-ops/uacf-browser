@@ -48,7 +48,7 @@ Broker autostart: if no healthy broker answers at `UACF_BROKER_URL`
 (loopback only), the MCP server spawns one detached, honouring
 `UACF_BROKER_DB`, with `UACF_AGENT_TOKEN` and `UACF_AUTO_APPROVE`
 stripped from its environment. `UACF_BROKER_AUTOSTART=0` in the snippet
-env disables that. Extension 0.9.0 / broker 0.3 — reload/restart both
+env disables that. Extension 0.10.0 / broker 0.4 — reload/restart both
 after updating.
 
 Hermes note: the snippet goes in **each profile's** `config.yaml` with

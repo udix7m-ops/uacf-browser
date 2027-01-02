@@ -22,6 +22,7 @@ _RISK = [("pay",re.compile(r"\b(pay|payment|checkout|purchase|buy now|place orde
 ("password",re.compile(r"\b(password|passcode|credential|one[- ]time code|otp)\b",re.I)),
 ("send",re.compile(r"\b(send|submit|post|publish|share|reply|forward|upload)\b",re.I))]
 COMMAND_TTL=120; CLAIM_TTL=600; INTENT_TTL=30; ORIGIN_LOCK_TTL=1800; RISKY_TTL=600
+RISKY_REQUEST_TTL=300; RISKY_APPROVED_TTL=120; RISKY_DENY_COOLDOWN=120; MAX_PENDING_RISKY=20
 MAX_PENDING_CLAIMS=20; MAX_PENDING_INTENTS=20; MAX_ACTIVE_WORKSPACES=50; MAX_QUEUED_COMMANDS=200
 _URL_RISK=[("pay",{"pay","payment","payments","checkout"}),("delete",{"delete","deletion"}),("password",{"password","passwd"}),("send",{"send"})]
 
@@ -85,10 +86,12 @@ class Broker:
         CREATE TABLE IF NOT EXISTS tab_inventory(tab_id INTEGER PRIMARY KEY, url TEXT, title TEXT, group_id INTEGER, seen REAL);
         CREATE TABLE IF NOT EXISTS intents(id TEXT PRIMARY KEY, agent_id TEXT, conversation_id TEXT, url TEXT, state TEXT, tab_id INTEGER, created REAL);
         CREATE TABLE IF NOT EXISTS risky_approvals(id TEXT PRIMARY KEY, workspace_id TEXT, tab_id INTEGER, action TEXT, epoch INTEGER, approver TEXT, used INTEGER, expires REAL);
+        CREATE TABLE IF NOT EXISTS risky_requests(id TEXT PRIMARY KEY, workspace_id TEXT, agent_id TEXT, tab_id INTEGER, epoch INTEGER, action TEXT, risk_category TEXT, ref INTEGER, fingerprint TEXT, label TEXT, label_source TEXT, origin TEXT, params_hash TEXT, state TEXT, created REAL, expires REAL, decided_by TEXT, decided_at REAL);
         """)
         for table,col,ddl in [("principals","created","ALTER TABLE principals ADD COLUMN created REAL"),("principals","expires","ALTER TABLE principals ADD COLUMN expires REAL"),("principals","revoked","ALTER TABLE principals ADD COLUMN revoked INTEGER DEFAULT 0"),("workspaces","created","ALTER TABLE workspaces ADD COLUMN created REAL"),("workspaces","last_action","ALTER TABLE workspaces ADD COLUMN last_action REAL"),("origin_locks","expires","ALTER TABLE origin_locks ADD COLUMN expires REAL")]:
             if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}: self.db.execute(ddl)
         if "owner" not in {r[1] for r in self.db.execute("PRAGMA table_info(tab_inventory)")}: self.db.execute("ALTER TABLE tab_inventory ADD COLUMN owner TEXT")
+        if "fingerprint" not in {r[1] for r in self.db.execute("PRAGMA table_info(risky_approvals)")}: self.db.execute("ALTER TABLE risky_approvals ADD COLUMN fingerprint TEXT")
         if db_path!=":memory:" and os.name=="posix":
             for _f in (db_path,db_path+"-wal",db_path+"-shm"):
                 try: os.chmod(_f,0o600)
@@ -156,6 +159,8 @@ class Broker:
             self.db.execute("UPDATE commands SET status='cancelled' WHERE workspace_id=? AND status='queued' AND payload LIKE '%\"execute\"%'",(wid,))
             self.db.execute("UPDATE risky_approvals SET expires=0 WHERE workspace_id=? AND used=0",(wid,))
         self.db.execute("UPDATE risky_approvals SET expires=0 WHERE approver=? AND used=0",(principal_id,))
+        self.db.execute("UPDATE risky_requests SET state='expired' WHERE agent_id=? AND state IN ('pending','approved')",(principal_id,))
+        self.db.execute("UPDATE risky_requests SET state='expired' WHERE decided_by=? AND state='approved'",(principal_id,))
         self.db.execute("UPDATE claim_requests SET state='expired' WHERE agent_id=? AND state='pending'",(principal_id,))
         self.db.execute("UPDATE intents SET state='expired' WHERE agent_id=? AND state='pending'",(principal_id,))
         self._audit(actor,"principal_revoked",{"principal_id":principal_id}); return {"principal_id":principal_id,"revoked":True}
@@ -180,6 +185,9 @@ class Broker:
         self.db.execute("UPDATE intents SET state='expired' WHERE state='pending' AND created<?",(now-INTENT_TTL,))
         self.db.execute("DELETE FROM tab_inventory WHERE seen<?",(now-120,))
         self.db.execute("DELETE FROM origin_locks WHERE expires IS NOT NULL AND expires<?",(now,))
+        self.db.execute("UPDATE risky_requests SET state='expired' WHERE state IN ('pending','approved') AND expires<?",(now,))
+        self.db.execute("DELETE FROM risky_requests WHERE state IN ('denied','expired','consumed') AND created<?",(now-86400,))
+        self.db.execute("DELETE FROM risky_approvals WHERE expires>0 AND expires<?",(now-86400,))
     def _auto(self): return os.environ.get("UACF_AUTO_APPROVE")=="1"
     def _new_ws(self,agent_id,conversation_id,tab_ids,origins):
         n=self.db.execute("SELECT COUNT(*) FROM workspaces WHERE agent_id=? AND state IN ('active','human')",(agent_id,)).fetchone()[0]
@@ -432,6 +440,33 @@ class Broker:
                 for t in tabs: self.db.execute("INSERT OR REPLACE INTO tab_locks VALUES(?,?)",(t,wid))
                 self.db.execute("UPDATE workspaces SET tab_ids=?,last_action=? WHERE id=?",(json.dumps(tabs),time.time(),wid))
             self._audit("extension","assigned",{"workspace_id":wid,"tab_ids":tabs}); return None
+        if kind=="risky_blocked" and wid:
+            # Extension DOM fence blocked a command: record the pending
+            # request with the authoritative category/fingerprint/label.
+            try: ws=self._ws(wid)
+            except UACFError: return None
+            tab_id=msg.get("tab_id"); action=msg.get("action"); category=msg.get("risk_category")
+            if ws["state"]!="active" or not _is_tab(tab_id) or tab_id not in ws["tab_ids"]: return None
+            if msg.get("epoch")!=ws["epoch"]: return None
+            if action not in ACTIONS or category not in RISKY: return None
+            fingerprint=msg.get("fingerprint")
+            fingerprint=fingerprint[:128] if isinstance(fingerprint,str) and fingerprint else None
+            label=msg.get("label")
+            label=re.sub(r"[\x00-\x1f\x7f]"," ",label).strip()[:120] if isinstance(label,str) and label.strip() else None
+            ref=msg.get("ref") if isinstance(msg.get("ref"),int) and not isinstance(msg.get("ref"),bool) and msg.get("ref")>=0 else None
+            params={}
+            cid=msg.get("command_id")
+            if isinstance(cid,str):
+                row=self.db.execute("SELECT payload FROM commands WHERE id=? AND workspace_id=?",(cid,wid)).fetchone()
+                if row:
+                    try: params=json.loads(row[0]).get("params") or {}
+                    except Exception: params={}
+            ph=self._params_hash(action,tab_id,params)
+            if self._denied_recently(wid,tab_id,action,ph): return None
+            try:
+                return self._create_risky_request(ws,tab_id,action,category,ph,label,"extension",ref=ref,fingerprint=fingerprint)
+            except UACFError:
+                return None
         if kind not in ("human","revoked","released") or not wid: return None
         try: ws=self._ws(wid)
         except UACFError: return None
@@ -444,6 +479,7 @@ class Broker:
         epoch=epoch_in
         with self._tx():
             self.db.execute("UPDATE workspaces SET state=?,epoch=? WHERE id=?",(kind,epoch,wid))
+            self.db.execute("UPDATE risky_requests SET state='expired' WHERE workspace_id=? AND state IN ('pending','approved')",(wid,))
             if kind in ("revoked","released"):
                 self.db.execute("DELETE FROM tab_locks WHERE workspace_id=?",(wid,))
                 self.db.execute("DELETE FROM origin_locks WHERE workspace_id=?",(wid,))
@@ -451,6 +487,94 @@ class Broker:
             if kind=="human":
                 self.db.execute("DELETE FROM origin_locks WHERE workspace_id=?",(wid,))
         self._audit("extension-human",kind,{"workspace_id":wid,"epoch":epoch}); return None
+    # ---- risky approval requests (pending queue for the human) ----
+    # A risky action the human has not approved becomes a pending request
+    # (created at broker denial, or reported by the extension when its DOM
+    # fence blocks). Approval is one-use and bound to workspace+tab+epoch+
+    # action+category+params_hash, plus the element fingerprint when the
+    # extension reported it. The agent retries the identical command after
+    # approval; approval itself executes nothing and stores no typed text
+    # (params are hashed, label is capped, URL query is stripped).
+    def _params_hash(self,action,tab_id,params):
+        drop={"label","text_label","aria_label","name","title","element","target","snapshot_generation","ref"}
+        canon={k:v for k,v in sorted((params or {}).items()) if k not in drop}
+        return hashlib.sha256(json.dumps([action,tab_id,canon],sort_keys=True,default=str).encode()).hexdigest()
+    def _risky_label(self,params):
+        for k in ("label","text_label","aria_label","name","title","element","target"):
+            v=(params or {}).get(k)
+            if isinstance(v,str) and v.strip(): return re.sub(r"[\x00-\x1f\x7f]"," ",v).strip()[:120]
+        return None
+    def _risky_public(self,row):
+        d=dict(row); d.pop("params_hash",None); return d
+    def _create_risky_request(self,ws,tab_id,action,category,params_hash,label,label_source,ref=None,fingerprint=None,origin=None):
+        now=time.time(); self._cleanup()
+        dup=self.db.execute("SELECT * FROM risky_requests WHERE workspace_id=? AND tab_id=? AND epoch=? AND action=? AND risk_category=? AND params_hash=? AND state='pending'",(ws["id"],tab_id,ws["epoch"],action,category,params_hash)).fetchone()
+        if dup:
+            # Extension report upgrades an agent-labelled request with the
+            # authoritative fingerprint/label for the same command.
+            if fingerprint and not dup["fingerprint"]:
+                self.db.execute("UPDATE risky_requests SET fingerprint=?,label=?,label_source='extension',ref=? WHERE id=?",(fingerprint,label,ref,dup["id"]))
+                dup=self.db.execute("SELECT * FROM risky_requests WHERE id=?",(dup["id"],)).fetchone()
+            return self._risky_public(dup)
+        if self.db.execute("SELECT COUNT(*) FROM risky_requests WHERE agent_id=? AND state='pending'",(ws["agent_id"],)).fetchone()[0]>=MAX_PENDING_RISKY: raise UACFError("rate_limited")
+        rid="risky-"+uuid.uuid4().hex[:16]
+        if origin is None:
+            inv=self.db.execute("SELECT url FROM tab_inventory WHERE tab_id=?",(tab_id,)).fetchone()
+            origin=_origin(inv[0]) if inv else (ws["origins"][0] if ws["origins"] else None)
+        self.db.execute("INSERT INTO risky_requests VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (rid,ws["id"],ws["agent_id"],tab_id,ws["epoch"],action,category,ref,fingerprint,label,label_source,origin,params_hash,"pending",now,now+RISKY_REQUEST_TTL,None,None))
+        self._audit(ws["agent_id"],"risky_requested",{"request_id":rid,"workspace_id":ws["id"],"tab_id":tab_id,"action":action,"risk":category,"label_source":label_source})
+        return self._risky_public(self.db.execute("SELECT * FROM risky_requests WHERE id=?",(rid,)).fetchone())
+    def _denied_recently(self,workspace_id,tab_id,action,params_hash):
+        return self.db.execute("SELECT 1 FROM risky_requests WHERE workspace_id=? AND tab_id=? AND action=? AND params_hash=? AND state='denied' AND decided_at>? LIMIT 1",
+            (workspace_id,tab_id,action,params_hash,time.time()-RISKY_DENY_COOLDOWN)).fetchone() is not None
+    def _approved_risky_request(self,workspace_id,tab_id,epoch,action,params_hash,risk):
+        rows=self.db.execute("SELECT * FROM risky_requests WHERE workspace_id=? AND tab_id=? AND epoch=? AND action=? AND params_hash=? AND state='approved' AND expires>? ORDER BY expires",
+            (workspace_id,tab_id,epoch,action,params_hash,time.time())).fetchall()
+        for r in rows:
+            if risk is None or r["risk_category"]==risk: return r
+        return None
+    @_locked
+    def pending_risky(self,token):
+        self._human(token); self._cleanup()
+        return [self._risky_public(r) for r in self.db.execute("SELECT * FROM risky_requests WHERE state='pending' ORDER BY created")]
+    def _approve_risky_request_row(self,request_id,approver):
+        self._cleanup()
+        r=self.db.execute("SELECT * FROM risky_requests WHERE id=?",(request_id,)).fetchone()
+        if not r: raise UACFError("risky_request_not_found")
+        if r["state"]!="pending": raise UACFError("risky_request_not_pending")
+        if r["agent_id"]==approver: raise UACFError("self_approval_forbidden")
+        ws=self._ws(r["workspace_id"])
+        if ws["state"]!="active" or ws["epoch"]!=r["epoch"]: raise UACFError("workspace_not_active")
+        if not self._agent_active_row(ws["agent_id"]): raise UACFError("agent_not_active")
+        now=time.time()
+        cur=self.db.execute("UPDATE risky_requests SET state='approved',decided_by=?,decided_at=?,expires=? WHERE id=? AND state='pending'",(approver,now,now+RISKY_APPROVED_TTL,request_id))
+        if not cur.rowcount: raise UACFError("risky_request_not_pending")
+        self._audit(approver,"risky_request_approved",{"request_id":request_id,"workspace_id":r["workspace_id"],"risk":r["risk_category"]})
+        return self._risky_public(self.db.execute("SELECT * FROM risky_requests WHERE id=?",(request_id,)).fetchone())
+    @_locked
+    def approve_risky_request(self,token,request_id):
+        p=self._human(token); return self._approve_risky_request_row(request_id,p["id"])
+    def _deny_risky_request_row(self,request_id,approver):
+        self._cleanup()
+        r=self.db.execute("SELECT * FROM risky_requests WHERE id=?",(request_id,)).fetchone()
+        if not r: raise UACFError("risky_request_not_found")
+        cur=self.db.execute("UPDATE risky_requests SET state='denied',decided_by=?,decided_at=? WHERE id=? AND state='pending'",(approver,time.time(),request_id))
+        if not cur.rowcount: raise UACFError("risky_request_not_pending")
+        self._audit(approver,"risky_request_denied",{"request_id":request_id,"workspace_id":r["workspace_id"],"risk":r["risk_category"]})
+        return {"request_id":request_id,"state":"denied"}
+    @_locked
+    def deny_risky_request(self,token,request_id):
+        p=self._human(token); return self._deny_risky_request_row(request_id,p["id"])
+    @_locked
+    def risky_request_status(self,token,request_id):
+        p=self.auth(token); self._cleanup()
+        if p["actor_type"] not in ("agent","human"): raise UACFError("human_only")
+        if p["actor_type"]=="human" and "human" not in p["scopes"]: raise UACFError("human_only")
+        r=self.db.execute("SELECT * FROM risky_requests WHERE id=?",(request_id,)).fetchone()
+        if not r: raise UACFError("risky_request_not_found")
+        if p["actor_type"]=="agent" and r["agent_id"]!=p["id"]: raise UACFError("not_workspace_owner")
+        return self._risky_public(r)
     @_locked
     def extension_human_op(self,msg):
         if not isinstance(msg,dict): raise UACFError("bad_message")
@@ -465,6 +589,13 @@ class Broker:
             if not cur.rowcount: raise UACFError("claim_not_pending")
             self._audit("extension-human","claim_denied",{"claim_id":msg.get("claim_id")})
             return {"claim_id":msg.get("claim_id"),"state":"denied"}
+        if op=="pending_risky":
+            self._cleanup()
+            return {"risky_requests":[self._risky_public(r) for r in self.db.execute("SELECT * FROM risky_requests WHERE state='pending' ORDER BY created")]}
+        if op=="approve_risky_request":
+            return {"risky_request":self._approve_risky_request_row(msg.get("request_id"),approver="extension-human")}
+        if op=="deny_risky_request":
+            return self._deny_risky_request_row(msg.get("request_id"),approver="extension-human")
         if op=="resume":
             ws=self._ws(msg.get("workspace_id"))
             if ws["state"]!="human": raise UACFError("not_in_human_control")
@@ -539,18 +670,37 @@ class Broker:
         if not _is_tab(tab_id): raise UACFError("tab_not_assigned_default_deny")
         if action in ("navigate","open_tab") and not _valid_url(params.get("url")): raise UACFError("bad_url")
         risk=self._derive_risk(action,params)
+        ph=self._params_hash(action,tab_id,params)
+        ws=self._ws(workspace_id)
+        approved_req=self._approved_risky_request(workspace_id,tab_id,ws["epoch"],action,ph,risk)
+        legacy=None
+        if risk and not approved_req:
+            legacy=self.db.execute("SELECT * FROM risky_approvals WHERE workspace_id=? AND epoch=? AND used=0 AND expires>? AND tab_id=? AND action=? ORDER BY expires LIMIT 1",(workspace_id,ws["epoch"],time.time(),tab_id,risk)).fetchone()
+        if not approved_req and not legacy:
+            if self._denied_recently(workspace_id,tab_id,action,ph):
+                raise UACFError("risky_denied_by_human")
+            if risk:
+                # Record a pending request for the sidepanel BEFORE raising,
+                # so the human approves something concrete, not a category.
+                origin=None
+                if action in ("navigate","open_tab"):
+                    u=urlparse(str(params.get("url",""))); origin=(_origin(params.get("url")) or "")+(u.path or "")
+                req=self._create_risky_request(ws,tab_id,action,risk,ph,self._risky_label(params) or (params.get("url") if action in ("navigate","open_tab") else None),"agent",ref=params.get("ref") if isinstance(params.get("ref"),int) else None,origin=origin)
+                self._audit("broker","risky_denied",{"workspace_id":workspace_id,"tab_id":tab_id,"action":action,"risk":risk,"request_id":req["id"]})
+                raise UACFError("risky_action_requires_human_approval")
         permit=self.acquire_permit(token,workspace_id,tab_id,action,url=params.get("url") if action in ("navigate","open_tab") else None)
         self.consume_permit(permit["permit"]); epoch=permit["epoch"]
-        risky_approved=False
-        if risk:
-            appr=self.db.execute("SELECT * FROM risky_approvals WHERE workspace_id=? AND epoch=? AND used=0 AND expires>? AND tab_id=? AND action=? ORDER BY expires LIMIT 1",(workspace_id,epoch,time.time(),tab_id,risk)).fetchone()
-            if not appr:
-                self._audit("broker","risky_denied",{"workspace_id":workspace_id,"action":action,"risk":risk})
-                raise UACFError("risky_action_requires_human_approval")
-            cur=self.db.execute("UPDATE risky_approvals SET used=1 WHERE id=? AND used=0",(appr["id"],))
+        risky_approved=False; risky_category=None; risky_fingerprint=None
+        if approved_req:
+            cur=self.db.execute("UPDATE risky_requests SET state='consumed' WHERE id=? AND state='approved' AND expires>?",(approved_req["id"],time.time()))
             if not cur.rowcount: raise UACFError("risky_action_requires_human_approval")
-            risky_approved=True
-        payload={"kind":"execute","workspace_id":workspace_id,"tab_id":tab_id,"epoch":epoch,"action":action,"params":params,"risky_approved":risky_approved}
+            risky_approved=True; risky_category=approved_req["risk_category"]; risky_fingerprint=approved_req["fingerprint"]
+            self._audit("broker","risky_request_consumed",{"request_id":approved_req["id"],"workspace_id":workspace_id,"risk":risky_category})
+        elif legacy:
+            cur=self.db.execute("UPDATE risky_approvals SET used=1 WHERE id=? AND used=0",(legacy["id"],))
+            if not cur.rowcount: raise UACFError("risky_action_requires_human_approval")
+            risky_approved=True; risky_category=risk; risky_fingerprint=legacy["fingerprint"]
+        payload={"kind":"execute","workspace_id":workspace_id,"tab_id":tab_id,"epoch":epoch,"action":action,"params":params,"risky_approved":risky_approved,"risky_category":risky_category,"risky_fingerprint":risky_fingerprint}
         payload=self._enqueue(workspace_id,payload)
         self._audit(self.auth(token)["id"],"command_enqueued",{"workspace_id":workspace_id,"command_id":payload["command_id"],"action":action,"risk":risk})
         return payload
@@ -585,6 +735,7 @@ class Broker:
         with self._tx():
             self.db.execute("UPDATE workspaces SET state='human',epoch=epoch+1 WHERE id=? AND state='active'",(workspace_id,))
             self.db.execute("DELETE FROM origin_locks WHERE workspace_id=?",(workspace_id,))
+            self.db.execute("UPDATE risky_requests SET state='expired' WHERE workspace_id=? AND state IN ('pending','approved')",(workspace_id,))
         self._audit(p["id"],"takeover",{"workspace_id":workspace_id,"epoch":ws["epoch"]+1})
         self._enqueue(workspace_id,{"kind":"takeover","workspace_id":workspace_id,"epoch":ws["epoch"]+1})
         return self._ws(workspace_id)
@@ -607,6 +758,7 @@ class Broker:
             self.db.execute("DELETE FROM tab_locks WHERE workspace_id=?",(workspace_id,))
             self.db.execute("DELETE FROM origin_locks WHERE workspace_id=?",(workspace_id,))
             self.db.execute("UPDATE commands SET status='cancelled' WHERE workspace_id=? AND status='queued' AND payload LIKE '%\"execute\"%'",(workspace_id,))
+            self.db.execute("UPDATE risky_requests SET state='expired' WHERE workspace_id=? AND state IN ('pending','approved')",(workspace_id,))
         self._audit(p["id"],"emergency_revoke",{"workspace_id":workspace_id})
         self._enqueue(workspace_id,{"kind":"revoke","workspace_id":workspace_id})
         return self._ws(workspace_id)
@@ -618,8 +770,11 @@ class Broker:
         if not self._agent_active_row(ws["agent_id"]): raise UACFError("agent_not_active")
         if not isinstance(action,str) or action not in RISKY: raise UACFError("unknown_action")
         if not _is_tab(tab_id) or tab_id not in ws["tab_ids"]: raise UACFError("tab_not_assigned_default_deny")
+        dup=self.db.execute("SELECT id FROM risky_approvals WHERE workspace_id=? AND tab_id=? AND action=? AND epoch=? AND used=0 AND expires>? ORDER BY expires LIMIT 1",(workspace_id,tab_id,action,ws["epoch"],time.time())).fetchone()
+        if dup: return {"approved":True,"workspace_id":workspace_id,"action":action,"tab_id":tab_id,"approval_id":dup[0],"expires_in":RISKY_TTL,"deduped":True}
+        if self.db.execute("SELECT COUNT(*) FROM risky_approvals WHERE approver=? AND used=0 AND expires>?",(p["id"],time.time())).fetchone()[0]>=MAX_PENDING_RISKY: raise UACFError("rate_limited")
         aid="risk-"+uuid.uuid4().hex[:16]
-        self.db.execute("INSERT INTO risky_approvals VALUES(?,?,?,?,?,?,0,?)",(aid,workspace_id,tab_id,action,ws["epoch"],p["id"],time.time()+RISKY_TTL))
+        self.db.execute("INSERT INTO risky_approvals(id,workspace_id,tab_id,action,epoch,approver,used,expires,fingerprint) VALUES(?,?,?,?,?,?,0,?,NULL)",(aid,workspace_id,tab_id,action,ws["epoch"],p["id"],time.time()+RISKY_TTL))
         self._audit(p["id"],"risky_approved",{"workspace_id":workspace_id,"action":action,"tab_id":tab_id,"approval_id":aid})
         return {"approved":True,"workspace_id":workspace_id,"action":action,"tab_id":tab_id,"approval_id":aid,"expires_in":RISKY_TTL}
     @_locked

@@ -4,7 +4,7 @@ This document states what UACF is supposed to guarantee, what it
 deliberately does not, and how to install/uninstall it without lying to
 yourself. Where behaviour is not yet proven on real Windows, it says so.
 
-Versions: extension **0.9.0**, broker **0.3**. Canonical data root:
+Versions: extension **0.10.0**, broker **0.4**. Canonical data root:
 **`~/Documents/UACF`** (`%USERPROFILE%\Documents\UACF`) — broker DB
 `uacf-broker.sqlite3`, watcher token
 `token.uacf-watcher.local.json`, watcher log/heartbeat all live there
@@ -86,11 +86,20 @@ is only the REST adapter's listen port).
   existing tabs that way. `open_workspace` (fresh tab) needs no claim
   approval because it takes no existing tab — but see principle 5:
   that fresh tab inherits the human's logged-in sessions.
-- **Risky actions.** Actions the broker classifies as risky (for example
-  credential entry, downloads, or destructive page actions, per broker
-  policy) are held pending explicit human approval of that action in
-  that workspace. Approval is scoped and one-shot in intent; it must
-  not silently become a standing grant for later actions.
+- **Risky actions.** A risky action creates a pending `risky_requests`
+  row — at broker denial (agent-described label) or when the extension's
+  DOM fence blocks (authoritative category + element fingerprint + label;
+  typed text is hashed into `params_hash`, never stored). The human
+  approves/denies in the side panel or via human REST routes
+  (`/v1/human/risky`, `approve-risky-request`, `deny-risky-request`);
+  agents can only poll status. Approval is one-use, bound to
+  workspace+tab+epoch+action+category+params hash (+ fingerprint when
+  captured), expires 120s after approval, and the extension re-verifies
+  category and fingerprint in-page before acting — a bare
+  `risky_approved` boolean is never sufficient. Denial imposes a 120s
+  re-ask cooldown. Legacy category pre-approval (`approve-risky`) still
+  exists but is deduped/capped and category-bound in the payload; the
+  pending-request flow is the preferred path.
 - **Takeover / revoke.** The human can take over or emergency-revoke a
   workspace; after revocation the agent's commands for it must fail,
   including after a broker restart. (Restart persistence of revocation
@@ -189,7 +198,7 @@ permanently with `agent_not_found`.
 2. Broker on loopback, `UACF_AUTO_APPROVE` unset (default-deny +
    human approval) — hand-started or MCP-autostarted (autostart
    strips auto-approve and the agent token; see Approval flows).
-3. Extension (0.9.0) loaded unpacked from this repo's `extension/`;
+3. Extension (0.10.0) loaded unpacked from this repo's `extension/`;
    confirm the extension ID before wiring the native host.
 4. Native host: fill `native-host/com.udit.uacf.json.template` into
    `native-host/com.udit.uacf.json` — extension ID, and `path` set to
